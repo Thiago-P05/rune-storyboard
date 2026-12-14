@@ -36,7 +36,7 @@ module.exports=plugin.defineWindow(ctx=>{
     signal.Fire();
     return {ok:true,panel:id,count:data.frames?data.frames.length:1};
   }})) throw Error("No se pudo registrar review_"+id);
-  ctx.AddPanel({id,title,launcher:true,width:660,onClose:clear,render(_,p){
+  ctx.AddPanel({id,title,icon:"review-storyboard",launcher:true,width:660,onClose:clear,render(_,p){
     if(!matches(p)) return text("Abrí una sesión local del proyecto.");
     const saved=store.Get(p.sessionId), version=store.Version();
     if(!active || active.sid!==p.sessionId || active.version!==version){
@@ -73,9 +73,13 @@ module.exports=plugin.defineWindow(ctx=>{
       last=label;
       signal.Fire();
     }
+    const refresh=()=>signal.Fire();
+    if(saved && saved.dir===norm(p.directory) && view.expanded()){
+      return view.viewer(saved.data,{w:p.width,h:p.height,valid,refresh,cite});
+    }
     const w=Math.max(100,p.width-32),h=Math.max(100,p.height-110);
     const content=saved && saved.dir===norm(p.directory)
-      ? view.draw(saved.data,{w,h,cite,valid,last,dir:saved.dir}) : [text(feature.empty)];
+      ? view.draw(saved.data,{w,h,cite,valid,refresh,last,dir:saved.dir}) : [text(feature.empty)];
     return ui.col({w:p.width,h:p.height,pad:12,gap:10,clip:true},[
       ui.row({gap:10,align:"center"},[
         text(title,15,"text-strong"),
