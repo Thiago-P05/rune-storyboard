@@ -19,22 +19,73 @@ module.exports=plugin.defineWindow(ctx=>{
   const view=feature.create({ui,get,text,clock});
   let active=null,last="";
   function clear(){ active=null; last=""; view.reset(); }
-  sessions.RoutedChanged.Connect(clear);
-  function matches(p){
-    const s=sessions.Routed();
-    return s && s.id && s.id===p.sessionId && s.directory && p.directory &&
-      norm(s.directory)===norm(p.directory) && s.serverId==="local" && get("Servers").Current()===s.serverId;
+  const pending=get("Store").SessionValue("pendingReview",null);
+  const now=()=>get("System").Now();
+  let generation=0, busyId=null;
+  function owns(s,p){
+    return !!(s && s.id && s.id===p.sessionId && s.directory && p.directory &&
+      norm(s.directory)===norm(p.directory) && s.serverId==="local" && get("Servers").Current()==="local");
   }
+  function matches(p){return owns(sessions.Routed(),p);}
+  function publish(p,record){
+    if(!matches(p)) return false;
+    generation++;
+    store.Set(p.sessionId,record);
+    clear();
+    layout.OpenPanel(id,{sessionId:p.sessionId});
+    pending.Set(p.sessionId,null);
+    signal.Fire();
+    return true;
+  }
+  // Never open a different chat. Only consume a request once its owner is visible.
+  async function deliver(){
+    const s=sessions.Routed();
+    if(!s || !/^ses_[a-zA-Z0-9_-]+$/.test(s.id)) return;
+    const p={sessionId:s.id,directory:s.directory};
+    if(!matches(p)) return;
+    const dir=norm(p.directory), queued=pending.Get(s.id);
+    if(queued && queued.dir===dir){
+      publish(p,queued);
+    }
+    const ticket=++generation, version=store.Version();
+    try {
+      const result=await get("Workspace").ReadFileAsync(".rune-review/"+s.id+"/"+id+".json");
+      if(ticket!==generation || !matches(p) || version!==store.Version() ||
+         result.error || !result.text || result.text.length>200000) return;
+      const args=JSON.parse(result.text.replace(/^\uFEFF/,""));
+      const saved=store.Get(s.id), at=args.openAt;
+      // Legacy and manual manifests must not take focus or replace newer media.
+      if(!Number.isSafeInteger(at) || at<=0 || at>now() || (saved && at<=(saved.updated||0))) return;
+      const data=feature.validate(args,path);
+      publish(p,{dir,data,updated:at});
+    } catch (_) {
+      // Missing or incomplete manifests are normal. Manual import reports errors.
+    }
+  }
+  function routed(){
+    generation++;
+    clear();
+    const s=sessions.Routed();
+    busyId=s && s.busy ? s.id : null;
+    return deliver();
+  }
+  sessions.RoutedChanged.Connect(routed);
+  sessions.Changed.Connect(s=>{
+    if(!s || !matches({sessionId:s.id,directory:s.directory}) || s.serverId!=="local") return;
+    if(s.busy) busyId=s.id;
+    else if(busyId===s.id){ busyId=null; return deliver(); }
+  });
   ctx.AddCommand({id,title:"Abrir "+title,slash:{name:id},run:()=>layout.OpenPanel(id)});
   if(!ctx.AddMcpTool({name:"review_"+id,description,inputSchema,call(args,p){
     if(!p || !p.sessionId || !p.directory) throw Error("Falta la sesión o carpeta de la llamada.");
-    if(!matches(p)) throw Error("Seleccioná el chat local de origen o usá Cargar del proyecto con .rune-review/"+p.sessionId+"/"+id+".json");
+    const visible=matches(p);
+    if(!visible && !owns(sessions.Get(p.sessionId,"local"),p))
+      throw Error("No se pudo validar la sesión local de origen. Usá el manifiesto de revisión del chat principal.");
     const data=feature.validate(args,path);
-    store.Set(p.sessionId,{dir:norm(p.directory),data});
-    clear();
-    layout.OpenPanel(id,{sessionId:p.sessionId});
-    signal.Fire();
-    return {ok:true,panel:id,count:data.frames?data.frames.length:1};
+    const record={dir:norm(p.directory),data,updated:now()};
+    if(visible) publish(p,record);
+    else pending.Set(p.sessionId,record);
+    return {ok:true,panel:id,status:visible?"open_requested":"queued_until_visible",count:data.frames?data.frames.length:1};
   }})) throw Error("No se pudo registrar review_"+id);
   ctx.AddPanel({id,title,icon:"review-storyboard",launcher:true,width:660,onClose:clear,render(_,p){
     if(!matches(p)) return text("Abrí una sesión local del proyecto.");
@@ -58,7 +109,9 @@ module.exports=plugin.defineWindow(ctx=>{
         if(result.text.length>200000) throw Error("Archivo demasiado grande");
         const data=feature.validate(JSON.parse(result.text.replace(/^\uFEFF/,"")),path);
         if(!valid()) return;
-        store.Set(p.sessionId,{dir:norm(p.directory),data});
+        generation++;
+        pending.Set(p.sessionId,null);
+        store.Set(p.sessionId,{dir:norm(p.directory),data,updated:now()});
         clear();
       } catch(e) {
         owner.error=String(e);
@@ -69,7 +122,9 @@ module.exports=plugin.defineWindow(ctx=>{
     }
     function cite(label,body){
       if(!valid()) return;
-      get("Composer").AttachQuote({source:title,label,text:body,focus:true});
+      const composer=get("Composer");
+      composer.InsertText(body.split("\n").join(" · ")+" ");
+      composer.Focus();
       last=label;
       signal.Fire();
     }
@@ -89,4 +144,5 @@ module.exports=plugin.defineWindow(ctx=>{
       ui.col({key:id+"-list",scrollY:true,grow:1,gap:12},content)
     ]);
   }});
+  routed();
 });
