@@ -12,3 +12,7 @@ Revisá las escenas de tu video junto al chat. Abrí `/storyboard`, elegí una m
 - El panel se abre desde el selector **+** o con **Ctrl+Alt+S**.
 
 Si el agente termina mientras estás en otro chat, la entrega queda pendiente para la sesión de origen. Se solicita abrir el panel cuando volvés a ella.
+
+## Licencia
+
+[MIT](LICENSE). Podés usarlo, modificarlo y compartirlo conservando el aviso de copyright.
