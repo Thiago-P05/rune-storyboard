@@ -1,6 +1,6 @@
 id = "rune-storyboard"
 name = "Storyboard"
-version = "0.2.3"
+version = "0.3.1"
 contract = "1.15"
 entry = "init.js"
 
@@ -10,4 +10,8 @@ scope = "session"
 
 [[stores]]
 name = "pendingReview"
+scope = "session"
+
+[[stores]]
+name = "edits"
 scope = "session"
